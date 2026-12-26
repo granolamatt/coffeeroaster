@@ -66,5 +66,5 @@ Protocol details are in `roaster/r1.py` (based on Artisan's reverse engineering)
 
 ## License
 
-GPL-3.0, see [LICENSE](LICENSE). The USB protocol work is based on
+AGPL-3.0, see [LICENSE](LICENSE). The USB protocol work is based on
 [Artisan](https://github.com/artisan-roaster-scope/artisan).
