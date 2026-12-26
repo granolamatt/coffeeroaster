@@ -63,3 +63,8 @@ that out. Do not rely on it.
 Each roast is saved to `roasts/<timestamp>.csv` (plus `.json` with events).
 Raw USB status frames go to `logs/raw-YYYYMMDD.log` for protocol research.
 Protocol details are in `roaster/r1.py` (based on Artisan's reverse engineering).
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE). The USB protocol work is based on
+[Artisan](https://github.com/artisan-roaster-scope/artisan).
