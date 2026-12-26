@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16120f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Bullet R1</title>
+<style>
+:root {
+  --bg: #16120f; --panel: #221c17; --panel2: #2c241e; --line: #3a3029;
+  --text: #f3ebe3; --dim: #a8998b; --faint: #6f6257;
+  --bt: #ff8a3d; --dt: #e5484d; --et: #8aa4ff; --ror: #4cc38a;
+  --heat: #ff6b2c; --fan: #5ab0ff; --drum: #c9a26b;
+  --warn: #ffb224; --bad: #e5484d; --ok: #4cc38a;
+  --r: 14px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; }
+.num { font-variant-numeric: tabular-nums; }
+
+#banner { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--bad); color: #fff; font-weight: 600; }
+#banner.show { display: block; }
+#banner.warn { background: var(--warn); color: #241a00; }
+
+#alerts button { display: block; width: 100%; margin-bottom: 10px; padding: 14px 12px; min-height: 84px;
+  background: var(--heat); color: #1a0d05; border: 0; font-size: 24px; font-weight: 750; text-align: left; }
+#alerts button small { display: block; font-size: 14px; font-weight: 600; }
+#alerts button.BEEP { background: var(--warn); color: #241a00; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.state { padding: 5px 12px; border-radius: 999px; background: var(--panel2); font-weight: 600;
+  text-transform: uppercase; letter-spacing: .06em; font-size: 12px; }
+.state[data-s=roasting] { background: var(--heat); color: #1a0d05; }
+.state[data-s=preheating], .state[data-s=charge] { background: var(--warn); color: #241a00; }
+.state[data-s=cooling] { background: var(--fan); color: #04172a; }
+.state[data-s=disconnected] { background: var(--bad); color: #fff; }
+.timer { font-size: 22px; font-weight: 600; }
+.mode { font-size: 12px; color: var(--dim); }
+
+.readouts { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr); gap: 8px; margin-bottom: 10px; }
+.ro { background: var(--panel); border-radius: var(--r); padding: 10px; min-width: 0; overflow: hidden; }
+.ro .k { white-space: nowrap; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; display: flex; align-items: center; gap: 6px; }
+.ro .k i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.ro .v { font-size: clamp(18px, 5.6vw, 26px); white-space: nowrap; font-weight: 650; margin-top: 2px; }
+.ro.big { grid-row: span 2; display: flex; flex-direction: column; justify-content: center; }
+.ro.big .v { font-size: clamp(34px, 11vw, 52px); line-height: 1; }
+.ro .u { font-size: .5em; color: var(--dim); font-weight: 500; margin-left: 2px; }
+
+.chartbox { background: var(--panel); border-radius: var(--r); padding: 8px 4px 4px; margin-bottom: 10px; }
+canvas { display: block; width: 100%; height: 230px; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--dim); padding: 4px 10px 4px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; background: var(--c); }
+
+.ctl { background: var(--panel); border-radius: var(--r); padding: 10px; margin-bottom: 10px; }
+.ctl h2 { margin: 0 2px 8px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; display: flex; justify-content: space-between; }
+.step { display: grid; grid-template-columns: 64px 1fr 64px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.step:last-child { margin-bottom: 0; }
+.step .mid { text-align: center; }
+.step .lbl { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.step .val { font-size: 30px; font-weight: 700; }
+.step .val small { font-size: 13px; color: var(--warn); font-weight: 600; margin-left: 6px; }
+.pips { display: flex; gap: 3px; justify-content: center; margin-top: 4px; }
+.pips b { width: 100%; max-width: 16px; height: 5px; border-radius: 2px; background: var(--line); }
+.pips b.on { background: var(--c); }
+
+button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 12px; min-height: 56px; font-size: 26px; font-weight: 600; cursor: pointer;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+button:active:not(:disabled) { transform: scale(.97); background: var(--line); }
+button:disabled { opacity: .35; }
+
+.events { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.events button { min-height: 46px; font-size: 14px; }
+.events button.done { border-color: var(--ror); color: var(--ror); }
+
+.prs { position: relative; overflow: hidden; width: 100%; min-height: 64px; font-size: 17px; }
+.prs .fill { position: absolute; inset: 0; width: 0; background: var(--warn); opacity: .35; pointer-events: none; }
+.prs small { display: block; font-size: 12px; color: var(--dim); font-weight: 500; }
+
+.info { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.info label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; min-width: 0; }
+.info label.wide { grid-column: span 2; }
+.info input, .info textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; width: 100%; text-transform: none; letter-spacing: 0; }
+.info textarea { min-height: 60px; resize: vertical; }
+.info input:disabled, .info textarea:disabled { opacity: .4; }
+.loss { font-size: 12px; color: var(--dim); }
+.meta { font-size: 12px; color: var(--faint); text-align: center; margin-top: 6px; line-height: 1.6; }
+.toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  background: var(--panel2); border: 1px solid var(--line); padding: 10px 14px; border-radius: 10px;
+  font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="banner"></div>
+<div id="alerts" role="alert"></div>
+
+<header>
+  <div>
+    <span class="state" id="state" data-s="disconnected">connecting</span>
+    <div class="mode" id="mode"></div>
+  </div>
+  <div class="timer num" id="timer">--:--</div>
+</header>
+
+<section class="readouts">
+  <div class="ro big"><div class="k"><i style="background:var(--bt)"></i>Bean</div>
+    <div class="v num" id="bt">--<span class="u">°C</span></div></div>
+  <div class="ro"><div class="k"><i style="background:var(--ror)"></i>RoR</div>
+    <div class="v num" id="ror">--</div></div>
+  <div class="ro"><div class="k"><i style="background:var(--dt)"></i>Drum</div>
+    <div class="v num" id="dt">--</div></div>
+  <div class="ro"><div class="k"><i style="background:var(--et)"></i>Exhaust</div>
+    <div class="v num" id="et">--</div></div>
+  <div class="ro"><div class="k">Preheat</div>
+    <div class="v num" id="ph">--</div></div>
+</section>
+
+<section class="chartbox">
+  <canvas id="chart"></canvas>
+  <div class="legend">
+    <span style="--c:var(--bt)">Bean</span><span style="--c:var(--dt)">Drum</span>
+    <span style="--c:var(--et)">Exhaust</span><span style="--c:var(--ror)">RoR (right)</span>
+    <span style="--c:var(--heat)">Power</span>
+  </div>
+</section>
+
+<section class="ctl">
+  <h2><span>Controls</span><span id="ctlmode"></span></h2>
+  <div class="step" style="--c:var(--heat)">
+    <button data-cmd="heater_down" aria-label="Power down">−</button>
+    <div class="mid"><div class="lbl">Power</div><div class="val num" id="p">P–</div><div class="pips" id="ppips"></div></div>
+    <button data-cmd="heater_up" aria-label="Power up">+</button>
+  </div>
+  <div class="step" style="--c:var(--fan)">
+    <button data-cmd="fan_down" aria-label="Fan down">−</button>
+    <div class="mid"><div class="lbl">Fan</div><div class="val num" id="f">F–</div><div class="pips" id="fpips"></div></div>
+    <button data-cmd="fan_up" aria-label="Fan up">+</button>
+  </div>
+  <div class="step" style="--c:var(--drum)">
+    <button data-cmd="drum_down" aria-label="Drum down">−</button>
+    <div class="mid"><div class="lbl">Drum</div><div class="val num" id="d">D–</div><div class="pips" id="dpips"></div></div>
+    <button data-cmd="drum_up" aria-label="Drum up">+</button>
+  </div>
+</section>
+
+<section class="ctl">
+  <h2><span>Roast info</span><span id="infofor"></span></h2>
+  <div class="info">
+    <label class="wide">Bean<input id="m_bean" data-k="bean" autocomplete="off"></label>
+    <label>Charge (g)<input id="m_charge_g" data-k="charge_g" inputmode="decimal"></label>
+    <label>Roasted (g)<input id="m_out_g" data-k="out_g" inputmode="decimal"></label>
+    <label class="wide">Notes<textarea id="m_notes" data-k="notes"></textarea></label>
+  </div>
+  <div class="loss" id="loss"></div>
+</section>
+
+<section class="ctl">
+  <h2><span>Mark event</span><span id="listen"></span></h2>
+  <div class="events" id="events">
+    <button data-ev="CHARGE">Charge</button><button data-ev="DRY">Dry end</button>
+    <button data-ev="FCs">1st crack</button><button data-ev="FCe">FC end</button>
+    <button data-ev="SCs">2nd crack</button><button data-ev="DROP">Drop</button>
+    <button data-ev="NOTE" style="grid-column: span 2">Note</button>
+    <button id="testalert" style="grid-column: span 4">Test crack alert sound</button>
+  </div>
+</section>
+
+<section class="ctl">
+  <button class="prs" id="prs"><span class="fill"></span>Hold for main button<small id="prshint">Same as the PRS button on the roaster</small></button>
+</section>
+
+<div class="meta num" id="meta"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let ws, control = false, status = {}, session = null, msgId = 0, lastMsg = 0;
+const pending = {};   // key -> expected value, for "sending…" feedback
+
+// ---------- connection ----------
+function connect() {
+  ws = new WebSocket(new URL('ws', location.href.replace(/[^/]*$/, '')).href.replace(/^http/, 'ws'));
+  ws.onmessage = e => { lastMsg = Date.now(); handle(JSON.parse(e.data)); };
+  ws.onclose = () => { setTimeout(connect, 1500); };
+  ws.onerror = () => ws.close();
+}
+function send(cmd, arg) {
+  if (!ws || ws.readyState !== 1) { toast('Not connected'); return; }
+  ws.send(JSON.stringify({ id: ++msgId, cmd, arg }));
+}
+function handle(m) {
+  if (m.type === 'hello') { control = m.control; session = m.session; infoTarget = session ? { name: session.name, meta: session.meta } : m.last; setStatus(m.status); renderControls(); renderInfo(); draw(); missedAlerts(); }
+  else if (m.type === 'status') { setStatus(m.status); renderListen(m.listen); if (m.sample && session) { session.samples.push(m.sample); draw(); } }
+  else if (m.type === 'session') { session = m.session; if (session) { infoTarget = { name: session.name, meta: session.meta || {} }; renderInfo(); } else renderInfo(); renderEvents(); draw(); }
+  else if (m.type === 'meta') { if (infoTarget && infoTarget.name === m.name) { infoTarget.meta = m.meta; renderInfo(true); } }
+  else if (m.type === 'event') { if (session) session.events.push(m.event); renderEvents(); draw(); toast((m.event.auto ? 'Auto: ' : '') + m.event.kind + ' at ' + fmt(m.event.t)); }
+  else if (m.type === 'alert') showAlert(m.event);
+  else if (m.type === 'ack') { if (!m.ok) { toast(m.info); buzz([60, 60, 60]); } else buzz(15); }
+}
+
+// ---------- status ----------
+const ACTIVE = ['preheating', 'charge', 'roasting', 'cooling'];
+let wasActive = false;
+function setStatus(s) {
+  status = s;
+  const st = s.state || 'disconnected';
+  $('state').textContent = st; $('state').dataset.s = st;
+  $('bt').innerHTML = val(s.bt) + '<span class="u">°C</span>';
+  $('ror').textContent = val(s.bt_ror);
+  $('dt').textContent = val(s.dt);
+  $('et').textContent = val(s.exitt);
+  $('ph').textContent = s.preheat_target ? s.preheat_target + '°' : '--';
+  $('timer').textContent = s.minutes != null ? pad(s.minutes) + ':' + pad(s.seconds) : '--:--';
+  setStep('p', 'P', s.heater, 0, 9);
+  setStep('f', 'F', s.fan, 1, 12);
+  setStep('d', 'D', s.drum, 1, 9);
+  $('meta').textContent = s.connected
+    ? `Fan ${s.fan_rpm ?? '–'} rpm · ${s.voltage ?? '–'} V · fw ${s.firmware ?? '–'} · ${s.roast_count ?? '–'} roasts`
+    : (s.error || '');
+  if (s.connected) wasActive = ACTIVE.includes(st);
+  renderControls();
+}
+function setStep(id, pre, v, lo, hi) {
+  const exp = pending[id];
+  if (exp != null && (v === exp || Date.now() - pending[id + 't'] > 4000)) delete pending[id];
+  const p = pending[id];
+  $(id).innerHTML = pre + (v ?? '–') + (p != null && p !== v ? `<small>→${p}</small>` : '');
+  const box = $(id + 'pips');
+  if (box.childElementCount !== hi - lo + 1) box.innerHTML = '<b></b>'.repeat(hi - lo + 1);
+  [...box.children].forEach((b, i) => b.classList.toggle('on', v != null && i + lo <= v));
+}
+
+// ---------- controls ----------
+function renderControls() {
+  const can = control && status.connected;
+  document.querySelectorAll('[data-cmd]').forEach(b => b.disabled = !can);
+  $('prs').disabled = !can;
+  $('ctlmode').textContent = !control ? 'read-only' : (status.connected ? '' : 'roaster offline');
+  $('mode').textContent = control ? 'control enabled' : 'monitor only';
+  renderEvents();
+}
+function renderEvents() {
+  const done = new Set((session?.events || []).map(e => e.kind));
+  document.querySelectorAll('[data-ev]').forEach(b => {
+    b.disabled = !session; b.classList.toggle('done', done.has(b.dataset.ev) && b.dataset.ev !== 'NOTE');
+  });
+}
+const LIM = { p: ['heater', 0, 9], f: ['fan', 1, 12], d: ['drum', 1, 9] };
+document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () => {
+  const [what, dir] = b.dataset.cmd.split('_');
+  const key = { heater: 'p', fan: 'f', drum: 'd' }[what];
+  const [field, lo, hi] = LIM[key];
+  const base = pending[key] ?? status[field];
+  if (base == null) return;
+  const next = Math.max(lo, Math.min(hi, base + (dir === 'up' ? 1 : -1)));
+  if (next === base) { buzz([30, 40, 30]); return; }
+  pending[key] = next; pending[key + 't'] = Date.now();
+  if (what === 'drum') send('drum', next); else send(b.dataset.cmd);
+  setStatus(status);
+}));
+document.querySelectorAll('[data-ev]').forEach(b => b.addEventListener('click', () => send('event', b.dataset.ev)));
+
+// Press-and-hold for the main button so a stray tap can't change roaster state.
+(() => {
+  const btn = $('prs'), fill = btn.querySelector('.fill'); let t0 = 0, raf = 0;
+  const HOLD = 1000;
+  const tick = () => {
+    const k = Math.min(1, (performance.now() - t0) / HOLD);
+    fill.style.width = (k * 100) + '%';
+    if (k >= 1) { cancel(); send('prs'); buzz(80); toast('Main button pressed'); return; }
+    raf = requestAnimationFrame(tick);
+  };
+  const start = e => { if (btn.disabled) return; e.preventDefault(); t0 = performance.now(); raf = requestAnimationFrame(tick); };
+  const cancel = () => { cancelAnimationFrame(raf); raf = 0; fill.style.width = 0; };
+  btn.addEventListener('pointerdown', start);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+})();
+
+// ---------- roast info (bean, weights, notes) ----------
+let infoTarget = null, infoTimer;
+const INFO = ['bean', 'charge_g', 'out_g', 'notes'];
+function renderInfo(keepFocused) {
+  const has = !!infoTarget;
+  $('infofor').textContent = has ? (session ? 'this roast' : 'last roast ' + infoTarget.name.slice(9, 11) + ':' + infoTarget.name.slice(11, 13)) : 'starts with preheat';
+  for (const k of INFO) {
+    const el = $('m_' + k); el.disabled = !has;
+    if (keepFocused && document.activeElement === el) continue;
+    el.value = has && infoTarget.meta?.[k] != null ? infoTarget.meta[k] : '';
+  }
+  const c = parseFloat($('m_charge_g').value), o = parseFloat($('m_out_g').value);
+  $('loss').textContent = c > 0 && o > 0 ? `Weight loss ${((1 - o / c) * 100).toFixed(1)}%` : '';
+}
+document.querySelectorAll('[data-k]').forEach(el => el.addEventListener('input', () => {
+  clearTimeout(infoTimer);
+  infoTimer = setTimeout(() => {
+    const data = {}; for (const k of INFO) data[k] = $('m_' + k).value.trim();
+    send('meta', data);
+  }, 600);
+}));
+
+// ---------- chart ----------
+const cv = $('chart'), ctx = cv.getContext('2d');
+function draw() {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const L = 30, R = 28, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
+  const S = session?.samples || [];
+  const tmax = Math.max(600, S.length ? S[S.length - 1].t + 30 : 0);
+  const yT = v => T + ph - (v / 260) * ph, yR = v => T + ph - ((v + 5) / 35) * ph, x = t => L + (t / tmax) * pw;
+  ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
+  ctx.strokeStyle = css('--line'); ctx.fillStyle = css('--faint'); ctx.lineWidth = 1;
+  for (let v = 0; v <= 250; v += 50) { const y = yT(v); ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(v, L - 5, y); }
+  ctx.textAlign = 'left'; for (let v = 0; v <= 30; v += 10) ctx.fillText(v, L + pw + 5, yR(v));
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const step = tmax > 1500 ? 300 : 120;
+  for (let t = 0; t <= tmax; t += step) ctx.fillText(fmt(t), x(t), T + ph + 5);
+  if (!S.length) { ctx.textBaseline = 'middle'; ctx.fillText('Graph starts when the roaster leaves "off"', L + pw / 2, T + ph / 2); return; }
+  // power as a stepped band along the bottom
+  ctx.fillStyle = css('--heat'); ctx.globalAlpha = .18;
+  for (let i = 1; i < S.length; i++) { const p = S[i - 1].p; if (p) { const h = p / 9 * ph * .25; ctx.fillRect(x(S[i - 1].t), T + ph - h, x(S[i].t) - x(S[i - 1].t) + .5, h); } }
+  ctx.globalAlpha = 1;
+  const line = (k, col, yf, w = 2) => {
+    ctx.strokeStyle = css(col); ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.beginPath(); let on = false;
+    for (const s of S) { const v = s[k]; if (v == null) { on = false; continue; } const X = x(s.t), Y = yf(v); on ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); on = true; }
+    ctx.stroke();
+  };
+  line('et', '--et', yT, 1.5); line('dt', '--dt', yT, 1.5);
+  line('ror', '--ror', v => yR(Math.max(-5, Math.min(30, v))), 1.5); line('bt', '--bt', yT, 2.5);
+  ctx.textBaseline = 'top';
+  let lastX = -1e9, row = 0;
+  for (const e of session.events) {
+    const X = x(e.t); ctx.strokeStyle = css('--dim'); ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X, T); ctx.lineTo(X, T + ph); ctx.stroke(); ctx.setLineDash([]);
+    row = X - lastX < 44 ? (row + 1) % 3 : 0; lastX = X;
+    ctx.fillStyle = css('--text'); ctx.fillText(e.kind, X, T + 2 + row * 12);
+  }
+}
+addEventListener('resize', draw);
+
+// ---------- watchdog: alert loudly if we lose the roaster mid-roast ----------
+let actx;
+function alarm() {
+  try {
+    actx = actx || new AudioContext();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 880; g.gain.value = .25; o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + .25);
+  } catch (e) {}
+  buzz([200, 100, 200]);
+}
+addEventListener('pointerdown', () => { try { actx = actx || new AudioContext(); actx.resume(); } catch (e) {} }, { once: true });
+setInterval(() => {
+  const b = $('banner'); let msg = '', warn = false;
+  if (Date.now() - lastMsg > 4000) msg = 'Lost connection to the server. Check the roaster directly.';
+  else if (!status.connected) { msg = 'Server cannot reach the roaster over USB.' + (status.error ? ' (' + status.error + ')' : ''); warn = !wasActive; }
+  b.textContent = msg; b.className = msg ? 'show' + (warn ? ' warn' : '') : '';
+  if (msg && wasActive) alarm();
+}, 2000);
+
+// ---------- mic alerts: first crack, and the presence-check beep ----------
+const ALERT = {
+  'FC mic': { title: 'First crack', cls: 'FC', notes: [1047, 1319, 1568] },
+  'BEEP': { title: 'Roaster is beeping', cls: 'BEEP', notes: [660, 660] },
+};
+const REPEAT = 30000;       // keep sounding this long unless tapped
+let alerts = [];
+function chime(notes) {
+  try {
+    actx = actx || new AudioContext();
+    notes.forEach((hz, i) => {
+      const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + i * .22;
+      o.type = 'triangle'; o.frequency.value = hz; g.gain.value = .5; o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t + .18);
+    });
+  } catch (e) {}
+  buzz([300, 100, 300, 100, 300]);
+}
+function showAlert(ev, test) {
+  const a = ALERT[ev.kind]; if (!a) return;
+  const el = document.createElement('button'), sub = document.createElement('small');
+  el.className = a.cls; el.textContent = (test ? 'Test: ' : '') + a.title;
+  sub.textContent = (ev.kind === 'BEEP' ? 'Press the button at the roaster. ' : ev.bt != null ? 'Bean ' + val(ev.bt) + '°C at ' + fmt(ev.t) + '. ' : '') + 'Tap to dismiss.';
+  el.append(sub);
+  const item = { el, a, until: Date.now() + (test ? 1000 : REPEAT) };
+  el.onclick = () => { el.remove(); alerts = alerts.filter(x => x !== item); };
+  $('alerts').append(el); alerts.push(item); chime(a.notes);
+}
+setInterval(() => { const n = alerts.find(x => Date.now() < x.until); if (n) chime(n.a.notes); }, 3000);
+// Reconnected: show an alert that fired in the last minute while we were away.
+function missedAlerts() {
+  const S = session?.samples; if (!S?.length || alerts.length) return;
+  const now = S[S.length - 1].t;
+  session.events.filter(e => ALERT[e.kind] && now - e.t < 60).forEach(e => showAlert(e));
+}
+function renderListen(l) {
+  $('listen').textContent = !session ? '' : !l ? 'mic alert off'
+    : l.error ? 'mic alert failed' : l.fc ? `first crack heard · ${l.pops} pops`
+    : l.armed ? `listening · ${l.pops} pops` : 'listens from 180°C';
+}
+$('testalert').addEventListener('click', () => showAlert({ kind: 'FC mic' }, true));
+
+// keep the phone screen awake during a roast (needs HTTPS)
+let lock;
+async function wake() { try { if (document.visibilityState === 'visible' && navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', wake); wake();
+
+// ---------- utils ----------
+function val(v) { return v == null ? '--' : v.toFixed(1); }
+function pad(n) { return String(n).padStart(2, '0'); }
+function fmt(t) { t = Math.max(0, Math.round(t)); return Math.floor(t / 60) + ':' + pad(t % 60); }
+function buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+let tt; function toast(s) { const el = $('toast'); el.textContent = s; el.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('show'), 2200); }
+
+connect();
+</script>
+</body>
+</html>

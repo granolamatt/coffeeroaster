@@ -1,0 +1,3 @@
+# Aillio Bullet R1 coffee roaster - allow non-root access via libusb
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="a27e", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="5741", MODE="0666"
