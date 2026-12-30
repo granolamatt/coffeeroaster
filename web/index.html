@@ -73,6 +73,15 @@ button { font: inherit; color: var(--text); background: var(--panel2); border: 1
 button:active:not(:disabled) { transform: scale(.97); background: var(--line); }
 button:disabled { opacity: .35; }
 
+.advice { display: none; margin-bottom: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); }
+.advice.show { display: block; }
+.advice.act { border: 2px solid var(--warn); }
+.advice b { display: block; font-size: 24px; }
+.advice span { font-size: 13px; color: var(--dim); }
+.tsel { font: inherit; font-size: 16px; width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; }
+.tnote { font-size: 13px; color: var(--dim); margin-top: 8px; line-height: 1.45; }
+.tnote:empty { display: none; }
+
 .events { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .events button { min-height: 46px; font-size: 14px; }
 .events button.done { border-color: var(--ror); color: var(--ror); }
@@ -125,12 +134,13 @@ button:disabled { opacity: .35; }
   <div class="legend">
     <span style="--c:var(--bt)">Bean</span><span style="--c:var(--dt)">Drum</span>
     <span style="--c:var(--et)">Exhaust</span><span style="--c:var(--ror)">RoR (right)</span>
-    <span style="--c:var(--heat)">Power</span>
+    <span style="--c:var(--heat)">Power</span><span style="--c:var(--text)" id="tleg" hidden>Target</span>
   </div>
 </section>
 
 <section class="ctl">
   <h2><span>Controls</span><span id="ctlmode"></span></h2>
+  <div class="advice" id="advice"><b class="num" id="advhead"></b><span class="num" id="advsub"></span></div>
   <div class="step" style="--c:var(--heat)">
     <button data-cmd="heater_down" aria-label="Power down">−</button>
     <div class="mid"><div class="lbl">Power</div><div class="val num" id="p">P–</div><div class="pips" id="ppips"></div></div>
@@ -146,6 +156,12 @@ button:disabled { opacity: .35; }
     <div class="mid"><div class="lbl">Drum</div><div class="val num" id="d">D–</div><div class="pips" id="dpips"></div></div>
     <button data-cmd="drum_up" aria-label="Drum up">+</button>
   </div>
+</section>
+
+<section class="ctl">
+  <h2><span>Target roast</span></h2>
+  <select class="tsel" id="target" aria-label="Target roast"><option value="">None</option></select>
+  <div class="tnote" id="tnote"></div>
 </section>
 
 <section class="ctl">
@@ -196,9 +212,11 @@ function send(cmd, arg) {
   ws.send(JSON.stringify({ id: ++msgId, cmd, arg }));
 }
 function handle(m) {
-  if (m.type === 'hello') { control = m.control; session = m.session; infoTarget = session ? { name: session.name, meta: session.meta } : m.last; setStatus(m.status); renderControls(); renderInfo(); draw(); missedAlerts(); }
-  else if (m.type === 'status') { setStatus(m.status); renderListen(m.listen); if (m.sample && session) { session.samples.push(m.sample); draw(); } }
-  else if (m.type === 'session') { session = m.session; if (session) { infoTarget = { name: session.name, meta: session.meta || {} }; renderInfo(); } else renderInfo(); renderEvents(); draw(); }
+  if (m.type === 'hello') { control = m.control; session = m.session; target = m.target; loadProfiles(); infoTarget = session ? { name: session.name, meta: session.meta } : m.last; setStatus(m.status); renderControls(); renderInfo(); draw(); missedAlerts(); }
+  else if (m.type === 'status') { setStatus(m.status); renderListen(m.listen); renderAdvice(m.advice); if (m.sample && session) { session.samples.push(m.sample); draw(); } }
+  else if (m.type === 'target') { target = m.target; renderTarget(); draw(); }
+  else if (m.type === 'beans_in') { if (session) session.beans_in = m.t; draw(); }
+  else if (m.type === 'session') { session = m.session; if (!session) { renderAdvice(); loadProfiles(); } if (session) { infoTarget = { name: session.name, meta: session.meta || {} }; renderInfo(); } else renderInfo(); renderEvents(); draw(); }
   else if (m.type === 'meta') { if (infoTarget && infoTarget.name === m.name) { infoTarget.meta = m.meta; renderInfo(true); } }
   else if (m.type === 'event') { if (session) session.events.push(m.event); renderEvents(); draw(); toast((m.event.auto ? 'Auto: ' : '') + m.event.kind + ' at ' + fmt(m.event.t)); }
   else if (m.type === 'alert') showAlert(m.event);
@@ -306,6 +324,57 @@ document.querySelectorAll('[data-k]').forEach(el => el.addEventListener('input',
   }, 600);
 }));
 
+// ---------- target roast and suggestions (suggests only, never sends) ----------
+let target = null, profiles = [], lastAdvice = '';
+async function loadProfiles() {
+  try { profiles = await (await fetch(new URL('api/profiles', location.href.replace(/[^/]*$/, '')))).json(); } catch (e) {}
+  renderTarget();
+}
+function tname(p) {
+  const n = p.name;
+  return `${n.slice(4, 6)}/${n.slice(6, 8)} ${n.slice(9, 11)}:${n.slice(11, 13)} · ${p.bean || 'no bean name'} · to ${Math.round(p.end_bt)}°`;
+}
+function renderTarget() {
+  const sel = $('target'), list = target && !profiles.some(p => p.name === target.name) ? [target, ...profiles] : profiles;
+  sel.replaceChildren(new Option('None', ''), ...list.map(p => new Option(tname(p), p.name)));
+  sel.value = target ? target.name : '';
+  $('tleg').hidden = !target;
+  $('tnote').textContent = !target ? '' :
+    `To match it: beans in at about ${target.start_bt}°C, drum D${target.drum}, ` +
+    (target.charge_g ? `${target.charge_g} g. ` : 'same batch size (not recorded). ') +
+    `It took ${fmt(target.seconds)}` + (target.fc_bt ? `, first crack marked at ${val(target.fc_bt)}°C.` : '.');
+}
+$('target').addEventListener('change', e => { send('target', e.target.value || null); setTimeout(renderTarget, 1500); });
+function renderAdvice(a) {
+  const box = $('advice');
+  if (!a) { box.className = 'advice'; lastAdvice = ''; return; }
+  if (a.over) {
+    box.className = 'advice show'; $('advhead').textContent = 'Past the end of the target';
+    $('advsub').textContent = `It was dropped at ${val(a.end_bt)}°C.`; return;
+  }
+  const todo = [];
+  if (a.p !== status.heater) todo.push('P' + a.p);
+  if (a.f !== status.fan) todo.push('F' + a.f);
+  const key = todo.join(' ');
+  box.className = 'advice show' + (key ? ' act' : '');
+  $('advhead').textContent = key ? 'Suggest ' + todo.join(' and ') : 'Hold P' + a.p + ' F' + a.f;
+  const off = Math.abs(a.err);
+  $('advsub').textContent = a.settling ? 'Copying the target until the bean probe settles.'
+    : (off < 1 ? 'On target.' : `${off.toFixed(1)}° ${a.err < 0 ? 'behind' : 'ahead of'} target.`)
+      + (off > 12 ? ' Too far off to catch up fully. Use your own judgement.' : '');
+  if (key && key !== lastAdvice) { chirp(); }
+  lastAdvice = key;
+}
+function chirp() {
+  try {
+    actx = actx || new AudioContext();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 523; g.gain.value = .2; o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + .15);
+  } catch (e) {}
+  buzz(120);
+}
+
 // ---------- chart ----------
 const cv = $('chart'), ctx = cv.getContext('2d');
 function draw() {
@@ -314,7 +383,9 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const L = 30, R = 28, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
   const S = session?.samples || [];
-  const tmax = Math.max(600, S.length ? S[S.length - 1].t + 30 : 0);
+  // The target starts when the beans go in; before a roast it is just a preview.
+  const t0 = !target ? null : !session ? 0 : session.beans_in ?? null;
+  const tmax = Math.max(600, S.length ? S[S.length - 1].t + 30 : 0, t0 != null ? t0 + target.seconds + 30 : 0);
   const yT = v => T + ph - (v / 260) * ph, yR = v => T + ph - ((v + 5) / 35) * ph, x = t => L + (t / tmax) * pw;
   ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
   ctx.strokeStyle = css('--line'); ctx.fillStyle = css('--faint'); ctx.lineWidth = 1;
@@ -323,7 +394,12 @@ function draw() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const step = tmax > 1500 ? 300 : 120;
   for (let t = 0; t <= tmax; t += step) ctx.fillText(fmt(t), x(t), T + ph + 5);
-  if (!S.length) { ctx.textBaseline = 'middle'; ctx.fillText('Graph starts when the roaster leaves "off"', L + pw / 2, T + ph / 2); return; }
+  if (t0 != null) {
+    ctx.save(); ctx.strokeStyle = css('--text'); ctx.globalAlpha = .6; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath();
+    target.curve.forEach(([t, v], i) => i ? ctx.lineTo(x(t0 + t), yT(v)) : ctx.moveTo(x(t0 + t), yT(v)));
+    ctx.stroke(); ctx.restore();
+  }
+  if (!S.length) { if (target) return; ctx.textBaseline = 'middle'; ctx.fillText('Graph starts when the roaster leaves "off"', L + pw / 2, T + ph / 2); return; }
   // power as a stepped band along the bottom
   ctx.fillStyle = css('--heat'); ctx.globalAlpha = .18;
   for (let i = 1; i < S.length; i++) { const p = S[i - 1].p; if (p) { const h = p / 9 * ph * .25; ctx.fillRect(x(S[i - 1].t), T + ph - h, x(S[i].t) - x(S[i - 1].t) + .5, h); } }

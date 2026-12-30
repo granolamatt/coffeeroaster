@@ -23,6 +23,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
 from .audio import Recorder
+from . import profile
 from .r1 import BulletR1, SimulatedR1, Status
 
 try:
@@ -61,6 +62,9 @@ class Session:
         self.events: list[dict] = []
         self.commands: list[dict] = []
         self.meta: dict = {}
+        self.beans_in: float | None = None    # log time 'roasting' began
+        self.target: str | None = None        # profile being followed
+        self.advice: list[dict] = []          # every change of suggestion
         self.roaster = {"serial": s.serial, "firmware": s.firmware,
                         "roast_count": s.roast_count}
         ROASTS.mkdir(exist_ok=True)
@@ -128,6 +132,7 @@ class Session:
             json.dump({"name": self.name, "started": self.started,
                        "roaster": self.roaster, "meta": self.meta,
                        "events": self.events, "commands": self.commands,
+                       "target": self.target, "advice": self.advice,
                        "audio": self._audio_info()},
                       f, indent=1)
         tmp.replace(ROASTS / f"{self.name}.json")
@@ -153,7 +158,8 @@ class Session:
 
     def snapshot(self) -> dict:
         return {"name": self.name, "started": self.started, "meta": self.meta,
-                "samples": self.samples, "events": self.events}
+                "samples": self.samples, "events": self.events,
+                "beans_in": self.beans_in}
 
 
 class Hub:
@@ -167,6 +173,8 @@ class Hub:
         self.loop: asyncio.AbstractEventLoop | None = None
         self._last_sample = 0.0
         self._last_state = None
+        self.target: profile.Profile | None = None
+        self.advisor: profile.Advisor | None = None
 
     # Called on the USB thread for every status frame (~8 Hz).
     def on_status(self, s: Status) -> None:
@@ -183,8 +191,13 @@ class Hub:
         if s.connected and s.state in ACTIVE_STATES and self.session is None:
             self.session = Session(s, self.mic, self._on_mic_alert)
             self.last_session = self.session
+            self.session.target = self.target.name if self.target else None
+            self.advisor = profile.Advisor(self.target) if self.target else None
             log.info("roast log started: %s", self.session.name)
             msgs.append({"type": "session", "session": self.session.snapshot()})
+        if self.session and s.state == "roasting" and self.session.beans_in is None:
+            self.session.beans_in = round(s.t - self.session.started, 1)
+            msgs.append({"type": "beans_in", "t": self.session.beans_in})
         if self.session and prev != s.state:
             if prev == "charge" and s.state == "roasting":
                 msgs.append({"type": "event", "event": self.session.event("CHARGE", s, True)})
@@ -205,9 +218,45 @@ class Hub:
                 msg["sample"] = self.session.add(s)
             if listener:
                 msg["listen"] = listener.public()
+            advice = self._advise(s)
+            if advice:
+                msg["advice"] = advice
             msgs.append(msg)
         for m in msgs:
             self._broadcast(m)
+
+    def _advise(self, s: Status) -> dict | None:
+        ses = self.session
+        if not (ses and self.advisor and s.connected and s.state == "roasting"
+                and ses.beans_in is not None):
+            return None
+        t = s.t - ses.started
+        try:
+            a = self.advisor.update(t - ses.beans_in, s.bt)
+        except Exception:  # noqa: BLE001 - advice must never break logging or control
+            log.exception("advisor failed")
+            self.advisor = None
+            return None
+        if a and "p" in a:
+            last = ses.advice[-1] if ses.advice else None
+            if last is None or (last["p"], last["f"]) != (a["p"], a["f"]):
+                ses.advice.append({"t": round(t, 1), "p": a["p"], "f": a["f"], "err": a["err"],
+                                   "had_p": s.heater, "had_f": s.fan})
+        return a
+
+    def set_target(self, name) -> tuple[bool, str]:
+        target = None
+        if name:
+            target = profile.load(ROASTS, str(name))
+            if target is None:
+                return False, "can't use that roast as a target"
+        self.target = target
+        self.advisor = profile.Advisor(target) if target else None
+        if self.session:
+            self.session.target = target.name if target else None
+            self.session.save_json()
+        self._broadcast({"type": "target", "target": target.public() if target else None})
+        return True, "target set" if target else "target cleared"
 
     # Called on the listener thread.
     def _on_mic_alert(self, session: Session, kind: str, info: dict) -> None:
@@ -256,6 +305,8 @@ class Hub:
             meta = target.set_meta(arg)
             self._broadcast({"type": "meta", "name": target.name, "meta": meta})
             return True, "saved"
+        if cmd == "target":
+            return self.set_target(arg)
         if not self.control:
             return False, "server is read-only (start with --control)"
         if not self.r.status.connected:
@@ -318,6 +369,11 @@ def build_app(hub: Hub) -> FastAPI:
     async def roasts() -> JSONResponse:
         return JSONResponse(sorted((p.stem for p in ROASTS.glob("*.csv")), reverse=True))
 
+    @app.get("/api/profiles")
+    def profiles() -> JSONResponse:       # plain def: reads files, so off the event loop
+        live = hub.session.name if hub.session else None
+        return JSONResponse(profile.list_all(ROASTS, skip=live))
+
     @app.websocket("/ws")
     async def ws(sock: WebSocket) -> None:
         await sock.accept()
@@ -326,6 +382,7 @@ def build_app(hub: Hub) -> FastAPI:
             "type": "hello", "control": hub.control, "events": EVENTS,
             "status": _public(hub.r.status),
             "session": hub.session.snapshot() if hub.session else None,
+            "target": hub.target.public() if hub.target else None,
             "last": ({"name": hub.last_session.name, "meta": hub.last_session.meta}
                      if hub.last_session else None)}))
         try:

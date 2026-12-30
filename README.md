@@ -48,6 +48,17 @@ that out. Do not rely on it.
 
     .venv/bin/python tools/replay_listener.py [roast]    # re-run it on saved roasts
 
+## Following a past roast
+
+Pick a past roast under **Target roast**. Its bean curve is drawn behind the live
+one from the moment the beans go in, and the page suggests power and fan
+settings. It only suggests; you press the buttons. Suggestions copy the target's
+settings and correct by at most 2 power steps, using an assumed effect per step
+(`POWER_GAIN` in `roaster/profile.py`). Matching the target's batch size and
+starting temperature matters more than anything the corrections can do.
+
+    .venv/bin/python tools/replay_advisor.py [-v]    # try it on saved roasts
+
 ## Safety
 
 * **The page has no login.** Anyone who can reach the port can control the
