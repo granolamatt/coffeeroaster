@@ -43,9 +43,6 @@ With the mic connected, the server listens for first crack (`roaster/listen.py`)
 shows a banner, and the roast log gets an `FC mic` event, separate from your own
 `FCs` mark. It is tuned for the mic in a tube in the bean sample port.
 
-It also tries to spot the roaster's attendance beep, but the beans often drown
-that out. Do not rely on it.
-
     .venv/bin/python tools/replay_listener.py [roast]    # re-run it on saved roasts
 
 ## Following a past roast

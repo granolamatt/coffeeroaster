@@ -29,7 +29,6 @@ body { padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area
 #alerts button { display: block; width: 100%; margin-bottom: 10px; padding: 14px 12px; min-height: 84px;
   background: var(--heat); color: #1a0d05; border: 0; font-size: 24px; font-weight: 750; text-align: left; }
 #alerts button small { display: block; font-size: 14px; font-weight: 600; }
-#alerts button.BEEP { background: var(--warn); color: #241a00; }
 
 header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .state { padding: 5px 12px; border-radius: 999px; background: var(--panel2); font-weight: 600;
@@ -442,10 +441,9 @@ setInterval(() => {
   if (msg && wasActive) alarm();
 }, 2000);
 
-// ---------- mic alerts: first crack, and the presence-check beep ----------
+// ---------- mic alert: first crack ----------
 const ALERT = {
   'FC mic': { title: 'First crack', cls: 'FC', notes: [1047, 1319, 1568] },
-  'BEEP': { title: 'Roaster is beeping', cls: 'BEEP', notes: [660, 660] },
 };
 const REPEAT = 30000;       // keep sounding this long unless tapped
 let alerts = [];
@@ -464,7 +462,7 @@ function showAlert(ev, test) {
   const a = ALERT[ev.kind]; if (!a) return;
   const el = document.createElement('button'), sub = document.createElement('small');
   el.className = a.cls; el.textContent = (test ? 'Test: ' : '') + a.title;
-  sub.textContent = (ev.kind === 'BEEP' ? 'Press the button at the roaster. ' : ev.bt != null ? 'Bean ' + val(ev.bt) + '°C at ' + fmt(ev.t) + '. ' : '') + 'Tap to dismiss.';
+  sub.textContent = (ev.bt != null ? 'Bean ' + val(ev.bt) + '°C at ' + fmt(ev.t) + '. ' : '') + 'Tap to dismiss.';
   el.append(sub);
   const item = { el, a, until: Date.now() + (test ? 1000 : REPEAT) };
   el.onclick = () => { el.remove(); alerts = alerts.filter(x => x !== item); };

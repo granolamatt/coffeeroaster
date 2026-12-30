@@ -42,6 +42,7 @@ AUDIO = ROOT / "audio"
 
 EVENTS = ["CHARGE", "DRY", "FCs", "FCe", "SCs", "DROP", "NOTE"]
 ACTIVE_STATES = {"preheating", "charge", "roasting", "cooling"}
+AUDIO_AFTER_DROP_S = 120.0    # keep recording this long once roasting ends
 
 
 COLUMNS = ["t", "state", "bt", "bt_ror", "dt", "exitt", "heater", "fan", "drum",
@@ -63,6 +64,7 @@ class Session:
         self.commands: list[dict] = []
         self.meta: dict = {}
         self.beans_in: float | None = None    # log time 'roasting' began
+        self.dropped: float | None = None     # wall clock when roasting ended
         self.target: str | None = None        # profile being followed
         self.advice: list[dict] = []          # every change of suggestion
         self.roaster = {"serial": s.serial, "firmware": s.firmware,
@@ -73,6 +75,7 @@ class Session:
         self._w.writerow(COLUMNS)
         self.audio: Recorder | None = None
         self.listener = None
+        self._audio_done = mic is None
         if mic:
             AUDIO.mkdir(exist_ok=True)
             if Listener and on_alert:
@@ -148,11 +151,29 @@ class Session:
                              if a.start_time is not None else None),
                 "seconds": round(a.frames / 48000, 2), "error": a.error}
 
-    def close(self) -> None:
+    def tick_audio(self, s: Status) -> None:
+        """Stop the recording a while after the drop; the log carries on."""
+        if self._audio_done or not s.connected or self.beans_in is None:
+            return
+        if s.state == "roasting":
+            self.dropped = None
+        elif self.dropped is None:
+            self.dropped = time.time()
+        elif time.time() - self.dropped >= AUDIO_AFTER_DROP_S:
+            self.stop_audio()
+            self.save_json()
+
+    def stop_audio(self) -> None:
+        if self._audio_done:
+            return
+        self._audio_done = True
         if self.audio:
             self.audio.stop()
         if self.listener:
             self.listener.stop()
+
+    def close(self) -> None:
+        self.stop_audio()
         self.save_json()
         self._f.close()
 
@@ -185,7 +206,7 @@ class Hub:
         msgs: list[dict] = []
         prev, self._last_state = self._last_state, s.state
         # Back-to-back roasts: cooling straight into the next preheat/charge.
-        if (self.session and prev == "cooling"
+        if (self.session and prev in ("cooling", "shutdown")
                 and s.state in ("preheating", "charge")):
             self._end_session(msgs)
         if s.connected and s.state in ACTIVE_STATES and self.session is None:
@@ -203,9 +224,11 @@ class Hub:
                 msgs.append({"type": "event", "event": self.session.event("CHARGE", s, True)})
             elif prev == "roasting" and s.state == "cooling":
                 msgs.append({"type": "event", "event": self.session.event("DROP", s, True)})
-            elif s.state == "off" and prev in ACTIVE_STATES:
+            elif s.state == "off" and s.connected:   # usually after "shutdown"
                 self._end_session(msgs)
 
+        if self.session:
+            self.session.tick_audio(s)
         listener = self.session.listener if self.session else None
         if listener and s.connected:     # a USB dropout must not reset it
             listener.set_roast(s.state == "roasting", s.bt)
@@ -268,7 +291,7 @@ class Hub:
             return
         log.info("mic alert: %s %s", kind, info)
         # Kept apart from the user's own marks: "FC mic", never "FCs".
-        ev = session.event("FC mic" if kind == "FC" else "BEEP", self.r.status, True, **info)
+        ev = session.event("FC mic", self.r.status, True, **info)
         self._broadcast({"type": "event", "event": ev})
         self._broadcast({"type": "alert", "event": ev})
 

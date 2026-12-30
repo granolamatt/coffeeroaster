@@ -1,13 +1,10 @@
-"""Live listening on the crack mic: first crack, and the presence-check beep.
+"""Live listening on the crack mic for first crack.
 
 First crack: a "pop" is a 1 ms peak at least POP_RATIO times the median level
 of the previous 10 s, in 3-6 kHz and 6-10 kHz at the same moment. FC_POPS pops
 within FC_WINDOW_S raise the alert. Tuned on the 2026-12-26 roasts, with the
 mic in a tube in the bean sample port; other mic positions will need retuning
 (tools/replay_listener.py runs this over saved roasts).
-
-Beep: a 2 s, ~2388 Hz tone. The beans mask it badly through the tube, so
-expect misses. It only tells the phone; nothing here acknowledges the check.
 
 Audio arrives through a queue and is processed on its own thread, so a slow or
 broken detector can never hold up the recording.
@@ -38,14 +35,10 @@ FC_WINDOW_S = 15.0
 FC_MIN_BT = 180.0             # ignore pops below this bean temperature
 SETTLE_S = 30.0               # ignore the bean dump after charge
 
-BEEP_N = int(1.75 * RATE)
-BEEP_RATIO = 17.0             # tone vs. neighbouring frequencies
-BEEP_REPEAT_S = 30.0          # the roaster beeps twice, ~4 s apart: one alert
-
 
 class Listener:
     """feed() raw S16 mono audio; on_alert(kind, info) is called from the
-    worker thread with kind 'FC' or 'BEEP'. set_roast() gates what counts."""
+    worker thread with kind 'FC'. set_roast() gates what counts."""
 
     def __init__(self, on_alert: Callable[[str, dict], None], threaded: bool = True) -> None:
         self.on_alert = on_alert
@@ -53,7 +46,6 @@ class Listener:
         self.pops: list[float] = []       # audio time (s) of pops while armed
         self.fc_at: float | None = None
         self._armed = False
-        self._roasting = False
         self._roast_from: float | None = None   # audio time roasting began
         self._pending = b""
         self._t = 0                       # samples processed
@@ -61,14 +53,6 @@ class Listener:
         self._zi = [np.zeros((s.shape[0], 2)) for s in self._sos]
         self._env = [np.zeros(0) for _ in POP_BANDS]
         self._last_pop_ms = -10**9
-        self._tone = np.zeros(0, dtype=np.float32)
-        f = np.fft.rfftfreq(BEEP_N, 1 / RATE)
-        self._nb = np.flatnonzero((f > 2250) & (f < 2530))
-        fb = f[self._nb]
-        self._is_tone = (fb > 2378) & (fb < 2398)
-        self._is_ref = (fb < 2370) | (fb > 2406)
-        self._win = np.hanning(BEEP_N).astype(np.float32)
-        self._last_beep = -1e9
         self._q: queue.Queue | None = None
         self._thread: threading.Thread | None = None
         if threaded:
@@ -100,7 +84,6 @@ class Listener:
         elif self._roast_from is None:
             self._roast_from = now
         settled = self._roast_from is not None and now - self._roast_from >= SETTLE_S
-        self._roasting = settled
         # Once armed, stay armed for the rest of the roast.
         self._armed = settled and (self._armed or (bt is not None and bt >= FC_MIN_BT))
 
@@ -136,7 +119,6 @@ class Listener:
     def _block(self, x: np.ndarray) -> None:
         self._find_pops(x)
         self._t += len(x)
-        self._find_beep(x)
 
     def _find_pops(self, x: np.ndarray) -> None:
         n = len(x) // MS
@@ -166,16 +148,3 @@ class Listener:
         if self.fc_at is None and len(recent) >= FC_POPS:
             self.fc_at = t
             self.on_alert("FC", {"audio_t": round(t, 2), "first_pop": round(recent[0], 2)})
-
-    def _find_beep(self, x: np.ndarray) -> None:
-        self._tone = np.concatenate([self._tone, x])[-BEEP_N:]
-        if not self._roasting or len(self._tone) < BEEP_N:
-            return
-        now = self._t / RATE
-        if now - self._last_beep < BEEP_REPEAT_S:
-            return
-        spec = np.abs(np.fft.rfft(self._tone * self._win))[self._nb]
-        ratio = float(spec[self._is_tone].max() / (np.median(spec[self._is_ref]) + 1e-12))
-        if ratio >= BEEP_RATIO:
-            self._last_beep = now
-            self.on_alert("BEEP", {"audio_t": round(now, 2), "ratio": round(ratio, 1)})
