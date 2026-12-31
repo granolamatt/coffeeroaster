@@ -205,9 +205,10 @@ class Hub:
     def _handle_status(self, s: Status) -> None:
         msgs: list[dict] = []
         prev, self._last_state = self._last_state, s.state
-        # Back-to-back roasts: cooling straight into the next preheat/charge.
-        if (self.session and prev in ("cooling", "shutdown")
-                and s.state in ("preheating", "charge")):
+        # Back-to-back roasts: preheat/charge after a roast (however it got
+        # there), or straight after cooling, starts a new log.
+        if (self.session and s.connected and s.state in ("preheating", "charge")
+                and (self.session.beans_in is not None or prev in ("cooling", "shutdown"))):
             self._end_session(msgs)
         if s.connected and s.state in ACTIVE_STATES and self.session is None:
             self.session = Session(s, self.mic, self._on_mic_alert)
